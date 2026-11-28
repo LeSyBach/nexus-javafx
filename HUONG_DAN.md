@@ -2,12 +2,11 @@
 
 ## Chạy trên máy này
 
-1. Bật MySQL/MariaDB trong XAMPP.
-2. Chạy `chay-may-chu.cmd` trong `D:\nexus-javafx`.
-3. Chạy `chay-ung-dung.cmd`; có thể mở nhiều lần để thử nhiều tài khoản.
-4. Client trên máy chạy server dùng `127.0.0.1`, cổng `4040`. Máy khác trong LAN dùng IP LAN của máy chạy server, đồng thời server phải được cấu hình lắng nghe địa chỉ LAN và tường lửa cho phép. Cấu hình mặc định chỉ nghe localhost.
-
-Khi cài mới CSDL, nhập lần lượt `co-so-du-lieu/001_khoi_tao.sql` rồi `002_moc_doc.sql` rồi `003_ban_be.sql` rồi `004_ho_so_va_phien.sql` rồi `005_tep_dinh_kem.sql` rồi `006_tuong_tac_tin_nhan.sql` và `007_an_tin_nhan.sql` bằng tài khoản quản trị. Cấu hình kết nối riêng ở `cau-hinh/may-chu.properties`; không chia sẻ tệp chứa mật khẩu này. Migration 002–007 đã được áp dụng trên máy hiện tại.
+1. Cài JDK 17 và Maven. Nếu dùng Maven đi kèm IntelliJ, script sẽ tìm ở các vị trí trong `cong-cu.ps1`.
+2. Trên máy chủ, bật MariaDB và nhập tất cả tệp SQL trong `co-so-du-lieu` theo thứ tự từ `001_khoi_tao.sql` đến `017_tin_nhan_thoai.sql`. Sao chép `cau-hinh/may-chu.vi-du.properties` thành `cau-hinh/may-chu.properties` và điền tài khoản CSDL.
+3. Tại thư mục dự án, chạy `bien-dich.cmd` nếu đã chuẩn bị CSDL kiểm thử. Trên máy chỉ chạy client, biên dịch bằng `.\bien-dich.ps1 -BoQuaKiemTra`.
+4. Trên máy chủ chạy `chay-may-chu.cmd`. Trên máy khách chạy `chay-ung-dung.cmd`. Có thể mở nhiều client để thử nhiều tài khoản.
+5. Client trên cùng máy với server dùng `127.0.0.1`, cổng TCP `4040`. Để máy khác trong LAN kết nối, đặt `may_chu.dia_chi` thành địa chỉ LAN của server hoặc `0.0.0.0`, cho phép cổng TCP `4040` qua tường lửa mạng riêng, rồi nhập IP LAN của server ở client. Cấu hình ví dụ mặc định nghe trên localhost.
 
 ## Luồng chính
 
@@ -44,9 +43,18 @@ Tên thư mục, lớp và hàm do dự án định nghĩa sử dụng tiếng V
 
 ## Kiểm tra
 
-Chạy `bien-dich.cmd`: 5 kiểm thử đóng khung TCP và 17 kiểm thử server tài khoản/chat, 9 kiểm thử truyền tệp với socket thật + MariaDB cục bộ 10 kiểm thử tương tác tin nhắn và 2 kiểm thử kho phiên Windows (tổng 43). Dữ liệu kiểm thử có email riêng và được dọn sau khi chạy. Không chạy bộ kiểm thử vào CSDL sản xuất.
+Chạy `bien-dich.cmd` để biên dịch và kiểm thử đóng khung TCP, tài khoản, truyền tệp, tin nhắn thoại, tương tác chat, cuộc gọi và lưu phiên. Các bài kiểm thử máy chủ dùng MariaDB cục bộ tại `127.0.0.1:3306/nexus_javafx`, tạo tài khoản thử riêng và dọn sau khi chạy. Dùng CSDL riêng cho kiểm thử khi có dữ liệu cần giữ.
 
-Lưu ý triển khai: bản này chạy trên mạng tin cậy với TCP thuần, cấu hình mặc định localhost. Gọi thoại 1–1 dùng UDP trực tiếp trong LAN, âm thanh chưa mã hóa. Gọi video và gọi qua Internet chưa được triển khai.
+Bản hiện tại dành cho mạng tin cậy. Chat qua TCP thuần. Gọi thoại và video 1–1 dùng UDP trực tiếp trong LAN. Cuộc gọi qua hai mạng Internet khác nhau chưa được hỗ trợ.
+
+## Thử Broadcast và Multicast qua UDP
+
+1. Mở 5–6 client đã đăng nhập trên các máy cùng mạng LAN. Chọn **Kênh LAN** ở thanh bên và chọn card mạng có địa chỉ IPv4 của LAN. Nếu dùng Wi-Fi, chọn card Wi-Fi đang kết nối.
+2. Chọn **Broadcast** rồi bấm **Bắt đầu** ở các máy tham gia. Gửi một tin từ máy A. Các client đang nghe cổng UDP `4041` trong mạng đó nhận gói gửi tới địa chỉ broadcast của subnet.
+3. Bấm **Dừng** trên một số client, chọn **Multicast** rồi bấm **Tham gia**. Gửi tin từ một client đang ở Multicast. Chỉ các client tham gia nhóm `239.255.40.40:4042` nhận được. Bấm **Rời nhóm** trên một máy và gửi lại để kiểm tra.
+4. Khi hai máy không nhận được gói, kiểm tra chúng cùng subnet, tường lửa mạng riêng cho phép Java nhận UDP `4041` và `4042`, và điểm truy cập Wi-Fi cho phép các máy liên lạc với nhau.
+
+`ChatLanView.java` gọi `ChatLanController.java` để mở kênh, gửi tin và nhận cập nhật giao diện. `UdpLan.java` gửi Broadcast bằng `DatagramSocket`. Chế độ Multicast dùng `MulticastSocket.joinGroup` và `leaveGroup` trên card đã chọn, với TTL bằng 1. Tin trong Kênh LAN chỉ tồn tại ở client trong lúc mở kênh. Gói không mã hóa và tên gửi do client khai báo. Tin nhắn có lịch sử vẫn đi qua TCP, máy chủ và MariaDB.
 
 ## Thử gọi thoại 1–1
 
@@ -64,7 +72,7 @@ Luồng code: `ManHinhBanBe.java` gửi `timTaiKhoan`, `layBanBe`, `thaoTacBanBe
 
 Bảng `ban_be` dùng khóa chính `(nguoi_nho_id, nguoi_lon_id)` để mỗi cặp chỉ có một dòng. `nguoi_gui_id` cho biết hướng lời mời. Trạng thái SQL là `cho` hoặc `ban_be`; server trả về phía client `daGui`, `daNhan`, `ban_be` tùy tài khoản đang đăng nhập. Chỉ bên nhận được chấp nhận/từ chối; chỉ bên gửi được thu hồi. Gửi cùng lúc hai chiều giữ một lời mời, bên còn lại chọn chấp nhận rõ ràng.
 
-Danh sách bạn bè dùng phân trang theo ID, 50 dòng/trang. Kết quả tìm kiếm chỉ có mã, tên hiển thị, online và quan hệ; không gửi email hoặc mật khẩu cho tài khoản khác. Quyền nhắn tin hiện vẫn cho phép chọn người dùng chưa kết bạn như bản trước; mục Bạn bè phục vụ tổ chức danh bạ, chưa có chức năng chặn người dùng.
+Danh sách bạn bè dùng phân trang theo ID, 50 dòng/trang. Kết quả tìm kiếm chỉ có mã, tên hiển thị, online và quan hệ. Có thể nhắn người chưa kết bạn nếu hai bên không chặn nhau.
 
 ## Hồ sơ và tài khoản (06/11/2026)
 

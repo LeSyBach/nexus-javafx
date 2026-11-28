@@ -55,6 +55,11 @@ final class BieuTuongView {
         return tao("M3 4 H21 V9 H3 Z", "M5 9 V21 H19 V9", "M10 13 H14");
     }
 
+    static StackPane wifi() {
+        return tao("M2 8 Q12 0 22 8", "M5 12 Q12 6 19 12", "M8 16 Q12 12 16 16",
+                "M12 20 H12.01");
+    }
+
     static StackPane lienKet() {
         return tao("M10 13 L14 9", "M9 16 L7 18 A4 4 0 0 1 1 12 L6 7 A4 4 0 0 1 12 7",
                 "M15 8 L17 6 A4 4 0 0 1 23 12 L18 17 A4 4 0 0 1 12 17");
