@@ -1,24 +1,39 @@
 package client.view;
 
 import client.controller.NhomController;
+import client.controller.AnhTinNhanController;
+import client.controller.HoiThoaiController;
 import client.hatang.KenhTCP;
+import client.hatang.TruyenTepTCP;
 
 import com.google.gson.*;
 import giaothuc.DuLieu;
 import javafx.application.Platform;
+import javafx.beans.value.ObservableBooleanValue;
 import javafx.geometry.*;
 import javafx.scene.Node;
 import javafx.scene.control.*;
 import javafx.scene.input.KeyCode;
 import javafx.scene.layout.*;
+import javafx.stage.FileChooser;
 
+import java.nio.file.Path;
 import java.time.*;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.function.Supplier;
 
 final class ChatNhomView extends BorderPane {
     private final NhomController dieuKhien;
+    private final HoiThoaiController dieuKhienChat;
+    private final AnhTinNhanController dieuKhienAnh;
     private final String id, toi;
+    private final Label demThanhVien = DoHoaView.nhan("", "moTaHoiThoai");
+    private final Label tenTep = DoHoaView.nhan("", "tenTepChon");
+    private final HBox xemTep = new HBox(8);
+    private Path tepChon;
     private final VBox cacTin = new VBox(12);
     private final ScrollPane cuon = new ScrollPane(cacTin);
     private final TreeMap<Long, Node> daVe = new TreeMap<>();
@@ -29,18 +44,29 @@ final class ChatNhomView extends BorderPane {
     private final Label loi = DoHoaView.nhan("", "loiChat");
     private final Label trong = DoHoaView.nhan("Chưa có tin nhắn trong nhóm.", "giaTriHoSo");
     private boolean dangGui, dangTai;
+    private boolean dangDongBoLan;
+    private final GhiAmView ghiAm = new GhiAmView(tep -> guiTep(tep, true));
 
-    ChatNhomView(KenhTCP kenh, JsonObject nhom, String toi) {
+    ChatNhomView(KenhTCP kenh, HoiThoaiController dieuKhienChat, JsonObject nhom, String toi,
+                 Supplier<Collection<JsonObject>> banBe, ObservableBooleanValue dangGoi) {
         dieuKhien = new NhomController(kenh);
+        this.dieuKhienChat = dieuKhienChat;
         this.toi = toi;
         id = DuLieu.chu(nhom, "id");
+        dieuKhienAnh = new AnhTinNhanController(kenh, Platform::runLater, id);
         setId("chatNhom");
         getStyleClass().add("vungChat");
         String ten = DuLieu.chu(nhom, "tenHienThi");
-        VBox danhTinh = new VBox(5, DoHoaView.nhan(ten, "tenHoiThoai"),
-                DoHoaView.nhan(nhom.get("soThanhVien").getAsInt() + " thành viên", "moTaHoiThoai"));
+        capNhatNhom(nhom);
+        VBox danhTinh = new VBox(5, DoHoaView.nhan(ten, "tenHoiThoai"), demThanhVien);
         StackPane avatar = new StackPane(BieuTuongView.banBe());
-        HBox dau = new HBox(12, avatar, danhTinh);
+        Region khoang = new Region();
+        HBox.setHgrow(khoang, Priority.ALWAYS);
+        Button thanhVien = DoHoaView.nut("Thành viên", "nutHoSoPhu");
+        thanhVien.setOnAction(e -> ThanhVienNhomView.mo(thanhVien, dieuKhien, id, toi, banBe));
+        Button tomTat = DoHoaView.nut("Tóm tắt", "nutHoSoPhu");
+        tomTat.setOnAction(e -> TroLyAiView.mo(tomTat, false, () -> dieuKhienChat.hoiAi("tomTat", null, id), chu -> {}));
+        HBox dau = new HBox(12, avatar, danhTinh, khoang, thanhVien, tomTat);
         if (nhom.has("coAnh") && nhom.get("coAnh").getAsBoolean()) {
             dieuKhien.anh(id).thenAccept(tra -> Platform.runLater(() -> {
                 String anh = DuLieu.chu(tra, "anhDaiDien");
@@ -95,17 +121,53 @@ final class ChatNhomView extends BorderPane {
         gui.setAccessibleText("Gửi tin nhắn nhóm");
         gui.setOnAction(e -> guiTin());
         capNhatNut();
-        HBox hang = new HBox(10, noiDung, gui);
+        Button tep = nutSoan("Đính kèm tệp", BieuTuongView.kepGiay(), () -> chonTep(false));
+        Button anh = nutSoan("Gửi ảnh", BieuTuongView.anh(), () -> chonTep(true));
+        Button micro = nutSoan("Ghi âm tin nhắn", BieuTuongView.micro(false), ghiAm::batDau);
+        micro.disableProperty().bind(dangGoi);
+        Button goiY = DoHoaView.nut("Gợi ý", "nutHoSoPhu");
+        goiY.setAccessibleText("Gợi ý trả lời");
+        goiY.setOnAction(e -> TroLyAiView.mo(goiY, true, () -> dieuKhienChat.hoiAi("goiY", null, id), chu -> {
+            if (getScene() != null) {
+                noiDung.insertText(noiDung.getCaretPosition(), chu);
+                noiDung.requestFocus();
+            }
+        }));
+        Button boTep = DoHoaView.nut("Bỏ tệp", "nutDinhKem");
+        boTep.setOnAction(e -> {
+            tepChon = null;
+            capNhatTepChon();
+        });
+        xemTep.getChildren().addAll(tenTep, boTep);
+        xemTep.setAlignment(Pos.CENTER_LEFT);
+        xemTep.managedProperty().bind(xemTep.visibleProperty());
+        xemTep.setVisible(false);
+        HBox hang = new HBox(8, tep, anh, micro, goiY, noiDung, gui);
         hang.setAlignment(Pos.CENTER);
         loi.setWrapText(true);
         loi.visibleProperty().bind(loi.textProperty().isNotEmpty());
         loi.managedProperty().bind(loi.visibleProperty());
-        VBox khungSoan = new VBox(hang);
+        VBox khungSoan = new VBox(6, xemTep, ghiAm, hang);
         khungSoan.getStyleClass().add("khungSoan");
         VBox soan = new VBox(8, loi, khungSoan);
         soan.getStyleClass().add("vungSoan");
         setBottom(soan);
+        sceneProperty().addListener((giaTri, cu, moi) -> {
+            if (cu != null && moi == null) {
+                Platform.runLater(() -> {
+                    if (getScene() == null) dieuKhienAnh.dong();
+                });
+            }
+        });
         tai(false);
+    }
+
+    void capNhatNhom(JsonObject nhom) {
+        demThanhVien.setText(nhom.get("soThanhVien").getAsInt() + " thành viên");
+    }
+
+    void dungGhiAmNeuDangThu() {
+        if (ghiAm.dangGhi()) ghiAm.huy();
     }
 
     String id() {
@@ -120,6 +182,36 @@ final class ChatNhomView extends BorderPane {
         } else {
             veCuoi.setVisible(true);
         }
+    }
+
+    void capNhatTinLan(long maTin) {
+        if (dangDongBoLan || dangTai || !daVe.isEmpty() && daVe.lastKey() >= maTin) {
+            return;
+        }
+        dangDongBoLan = true;
+        dieuKhien.lichSu(id, null).whenComplete((tra, sai) -> Platform.runLater(() -> {
+            dangDongBoLan = false;
+            if (sai != null || getScene() == null) {
+                return;
+            }
+            long moc = daVe.isEmpty() ? 0 : daVe.lastKey();
+            boolean coTinMoi = false;
+            boolean oCuoi = oCuoi();
+            for (JsonElement phanTu : tra.getAsJsonArray("tinNhan")) {
+                JsonObject tin = phanTu.getAsJsonObject();
+                if (Long.parseLong(DuLieu.chu(tin, "id")) > moc) {
+                    them(tin);
+                    coTinMoi = true;
+                }
+            }
+            if (coTinMoi) {
+                if (oCuoi) {
+                    xuongCuoi();
+                } else {
+                    veCuoi.setVisible(true);
+                }
+            }
+        }));
     }
 
     private void tai(boolean cu) {
@@ -167,7 +259,22 @@ final class ChatNhomView extends BorderPane {
             return;
         }
         boolean minh = toi.equals(DuLieu.chu(tin, "nguoiGuiId"));
-        Node chu = NoiDungTinView.tao(DuLieu.chu(tin, "noiDung"), minh ? "bongTinMinh" : "bongTinBan", 450, true);
+        Node chu;
+        if (tin.has("tep")) {
+            TheTepView the = new TheTepView(tin, dieuKhienAnh, tinId -> dieuKhienChat.taiThoaiNhom(tinId, id));
+            MenuItem taiTep = new MenuItem("Tải xuống");
+            taiTep.setOnAction(e -> taiTep(tin));
+            ContextMenu menu = new ContextMenu(taiTep);
+            the.setOnContextMenuRequested(e -> menu.show(the, e.getScreenX(), e.getScreenY()));
+            if ("tep".equals(DuLieu.chu(tin.getAsJsonObject("tep"), "loaiTep"))) {
+                Button tai = DoHoaView.nut("Tải xuống", "nutTep");
+                tai.setOnAction(e -> taiTep(tin));
+                the.getChildren().add(tai);
+            }
+            chu = the;
+        } else {
+            chu = NoiDungTinView.tao(DuLieu.chu(tin, "noiDung"), minh ? "bongTinMinh" : "bongTinBan", 450, true);
+        }
         String gio = DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault())
                 .format(Instant.parse(DuLieu.chu(tin, "taoLuc")));
         Label moc =
@@ -197,11 +304,15 @@ final class ChatNhomView extends BorderPane {
     }
 
     private void capNhatNut() {
-        gui.setDisable(dangGui || noiDung.getText().isBlank());
+        gui.setDisable(dangGui || (noiDung.getText().isBlank() && tepChon == null));
     }
 
     private void guiTin() {
         if (gui.isDisabled()) {
+            return;
+        }
+        if (tepChon != null) {
+            guiTep(tepChon, false).exceptionally(sai -> null);
             return;
         }
         String chu = noiDung.getText().strip();
@@ -223,5 +334,73 @@ final class ChatNhomView extends BorderPane {
                     }
                     capNhatNut();
                 }));
+    }
+
+    private Button nutSoan(String ten, Node icon, Runnable bam) {
+        Button nut = DoHoaView.nut("", "nutIconSoan");
+        nut.setGraphic(icon);
+        nut.setAccessibleText(ten);
+        nut.setTooltip(new Tooltip(ten));
+        nut.setOnAction(e -> bam.run());
+        return nut;
+    }
+
+    private void chonTep(boolean anh) {
+        if (dangGui) return;
+        FileChooser chon = new FileChooser();
+        chon.setTitle(anh ? "Chọn ảnh" : "Chọn tệp");
+        if (anh) chon.getExtensionFilters().add(new FileChooser.ExtensionFilter("Ảnh", "*.png", "*.jpg", "*.jpeg"));
+        var tep = chon.showOpenDialog(getScene().getWindow());
+        if (tep != null) {
+            tepChon = tep.toPath();
+            capNhatTepChon();
+        }
+    }
+
+    private void capNhatTepChon() {
+        xemTep.setVisible(tepChon != null);
+        tenTep.setText(tepChon == null ? "" : tepChon.getFileName().toString());
+        capNhatNut();
+    }
+
+    private CompletableFuture<Void> guiTep(Path tep, boolean thoai) {
+        if (dangGui || dieuKhienChat.dangTruyen()) {
+            var sai = new IllegalStateException("Đang gửi hoặc tải một tệp khác.");
+            loi.setText(sai.getMessage());
+            return CompletableFuture.failedFuture(sai);
+        }
+        String chu = thoai ? "" : noiDung.getText().strip();
+        dangGui = true;
+        loi.setText("Đang gửi…");
+        capNhatNut();
+        return dieuKhienChat.guiTepNhom(tep, id, chu, thoai, x -> {}).handleAsync((tin, sai) -> {
+            dangGui = false;
+            capNhatNut();
+            if (sai != null) {
+                loi.setText(DoHoaView.thongBao(sai));
+                throw new CompletionException(sai);
+            }
+            loi.setText("");
+            if (!thoai && tep.equals(tepChon)) {
+                tepChon = null;
+                capNhatTepChon();
+                if (noiDung.getText().strip().equals(chu)) noiDung.clear();
+            }
+            them(tin);
+            xuongCuoi();
+            return null;
+        }, Platform::runLater);
+    }
+
+    private void taiTep(JsonObject tin) {
+        FileChooser chon = new FileChooser();
+        chon.setTitle("Lưu tệp nhóm");
+        chon.setInitialFileName(TruyenTepTCP.tenLuuAnToan(DuLieu.chu(tin.getAsJsonObject("tep"), "tenTep")));
+        var dich = chon.showSaveDialog(getScene().getWindow());
+        if (dich == null) return;
+        loi.setText("Đang tải tệp…");
+        dieuKhienChat.taiTepNhom(DuLieu.chu(tin, "id"), id, dich.toPath(), x -> {})
+                .whenCompleteAsync((tep, sai) -> loi.setText(sai == null ? "Đã tải tệp." : DoHoaView.thongBao(sai)),
+                        Platform::runLater);
     }
 }

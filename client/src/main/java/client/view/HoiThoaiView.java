@@ -58,7 +58,6 @@ public final class HoiThoaiView extends BorderPane {
     private boolean xemLuuTru;
     private final Button nutLuuTru = DoHoaView.nut("Lưu trữ", "nutTabTrai");
     private final Button nutTinNhan = DoHoaView.nut("Tin nhắn", "nutTabTrai");
-    private final Button nutLan = DoHoaView.nut("Kênh LAN", "nutTabTrai");
     private final Label demLoiMoi = DoHoaView.nhan("", "demLoiMoi");
     private final Button nutBanBe = DoHoaView.nut("Bạn bè", "nutMoBanBe");
     private final JsonObject nguoiDung;
@@ -95,6 +94,7 @@ public final class HoiThoaiView extends BorderPane {
     private final Button phong = DoHoaView.nut("#   Phòng chat chung", "nutPhongChung");
     private boolean dangCapNhatDanhSach;
     private boolean dangTaiLichSu;
+    private boolean dangDongBoLan;
     private String doiPhuong;
     private int lanTai;
     private javafx.stage.Window cuaSo;
@@ -198,11 +198,7 @@ public final class HoiThoaiView extends BorderPane {
         vungChat.setBottom(oSoan);
         trangThaiGui.addListener((giaTri, cu, moi) -> capNhatVungSoan(moi));
         setCenter(vungChat);
-        centerProperty().addListener((giaTri, cu, moi) -> {
-            if (cu instanceof ChatLanView lan) {
-                lan.close();
-            }
-        });
+        centerProperty().addListener((giaTri, cu, moi) -> capNhatPhongLan());
 
         cacTin.getStyleClass().add("cacTinNhan");
         cacTin.setFillWidth(true);
@@ -303,10 +299,20 @@ public final class HoiThoaiView extends BorderPane {
             case nhomCapNhat -> {
                 JsonObject nhom = suKien.duLieu().getAsJsonObject("nhom");
                 capNhatNhom(nhom);
-                if (chatNhom != null && chatNhom.id().equals(DuLieu.chu(nhom, "id")) &&
-                        suKien.duLieu().has("tinNhan")) {
-                    chatNhom.nhan(suKien.duLieu().getAsJsonObject("tinNhan"));
+                if (chatNhom != null && chatNhom.id().equals(DuLieu.chu(nhom, "id"))) {
+                    chatNhom.capNhatNhom(nhom);
+                    if (suKien.duLieu().has("tinNhan")) {
+                        chatNhom.nhan(suKien.duLieu().getAsJsonObject("tinNhan"));
+                    }
                 }
+            }
+            case nhomBiRoi -> {
+                String id = DuLieu.chu(suKien.duLieu(), "nhomId");
+                danhSachModel.xoaNhom(id);
+                if (getCenter() instanceof ChatNhomView nhom && nhom.id().equals(id)) {
+                    chonDich(null, "Phòng chat chung");
+                }
+                locDanhSach();
             }
             case tinMoi -> {
                 JsonObject tin = suKien.duLieu().getAsJsonObject("tinNhan");
@@ -370,6 +376,8 @@ public final class HoiThoaiView extends BorderPane {
     }
 
     public void batDau() {
+        dieuKhien.ngheTinLan(this::capNhatTinLan);
+        capNhatPhongLan();
         dieuKhien.danhSachNguoi().exceptionally(sai -> {
             Platform.runLater(() -> loi.setText(DoHoaView.thongBao(sai)));
             return null;
@@ -407,11 +415,6 @@ public final class HoiThoaiView extends BorderPane {
         nutLuuTru.setContentDisplay(ContentDisplay.TOP);
         nutLuuTru.setTooltip(new Tooltip("Cuộc trò chuyện đã lưu trữ"));
         nutLuuTru.setOnAction(e -> moHopThu(true));
-        nutLan.setId("moKenhLan");
-        nutLan.setGraphic(BieuTuongView.wifi());
-        nutLan.setContentDisplay(ContentDisplay.TOP);
-        nutLan.setTooltip(new Tooltip("Kênh LAN qua UDP"));
-        nutLan.setOnAction(e -> hienLan());
         StackPane bieuTuongBan = new StackPane(BieuTuongView.banBe(), demLoiMoi);
         StackPane.setAlignment(demLoiMoi, Pos.TOP_RIGHT);
         demLoiMoi.setVisible(false);
@@ -434,7 +437,7 @@ public final class HoiThoaiView extends BorderPane {
         thoat.setAccessibleText("Đăng xuất");
         thoat.setOnAction(suKien -> khiDangXuat.run());
         chonTabTrai("tinNhan");
-        thanh.getChildren().addAll(logo, nutTinNhan, nutBanBe, nutLuuTru, nutLan, khoang, nutHoSo, thoat);
+        thanh.getChildren().addAll(logo, nutTinNhan, nutBanBe, nutLuuTru, khoang, nutHoSo, thoat);
         return thanh;
     }
 
@@ -447,7 +450,6 @@ public final class HoiThoaiView extends BorderPane {
         nutTinNhan.pseudoClassStateChanged(chon, tab.equals("tinNhan") && !xemLuuTru);
         nutLuuTru.pseudoClassStateChanged(chon, tab.equals("tinNhan") && xemLuuTru);
         nutBanBe.pseudoClassStateChanged(chon, tab.equals("banBe"));
-        nutLan.pseudoClassStateChanged(chon, tab.equals("lan"));
         nutHoSo.pseudoClassStateChanged(chon, tab.equals("hoSo"));
     }
 
@@ -527,6 +529,9 @@ public final class HoiThoaiView extends BorderPane {
         dangCoCuocGoi.set(duLieu.trangThai() != GoiThoaiController.TrangThai.ranh);
         if (dangCoCuocGoi.get() && ghiAm.dangGhi()) {
             ghiAm.huy();
+        }
+        if (dangCoCuocGoi.get() && getCenter() instanceof ChatNhomView nhom) {
+            nhom.dungGhiAmNeuDangThu();
         }
         capNhatNutGoiThoai();
         cuaSoGoiThoai.capNhat(duLieu);
@@ -715,7 +720,10 @@ public final class HoiThoaiView extends BorderPane {
         noiDung.setMinWidth(80);
         tep.setOnAction(suKien -> chonTep(false));
         anh.setOnAction(suKien -> chonTep(true));
-        khung.getChildren().addAll(bieuCam, tep, anh, micro, noiDung, gui);
+        Button goiYTraLoi = DoHoaView.nut("Gợi ý", "nutHoSoPhu");
+        goiYTraLoi.setAccessibleText("Gợi ý trả lời");
+        goiYTraLoi.setOnAction(e -> moTroLy(goiYTraLoi, true));
+        khung.getChildren().addAll(bieuCam, tep, anh, micro, goiYTraLoi, noiDung, gui);
         Button bo = DoHoaView.nut("Bỏ tệp", "nutDinhKem");
         bo.setOnAction(suKien -> {
             tepDangChon = null;
@@ -783,6 +791,7 @@ public final class HoiThoaiView extends BorderPane {
         boTraLoi();
         lichSuModel.xoaCapNhatGanDay();
         doiPhuong = id;
+        capNhatPhongLan();
         capNhatNutGoiThoai();
         taiAnhDauChat(id, ten);
         tieuDe.setText(ten);
@@ -903,7 +912,7 @@ public final class HoiThoaiView extends BorderPane {
         xemLuuTru = false;
         chonTabTrai("tinNhan");
         soNguoi.setText("CUỘC TRÒ CHUYỆN");
-        chatNhom = new ChatNhomView(kenh, nhom, idCuaMinh);
+        chatNhom = new ChatNhomView(kenh, dieuKhien, nhom, idCuaMinh, danhSachModel::banBe, dangCoCuocGoi);
         setCenter(chatNhom);
         locDanhSach();
     }
@@ -916,6 +925,66 @@ public final class HoiThoaiView extends BorderPane {
             phong.setText("#   Phòng chat chung" + (so > 0 ? "  (" + so + " chưa đọc)" : ""));
             locDanhSach();
         }, sai -> loi.setText(DoHoaView.thongBao(sai)));
+    }
+
+    private void capNhatPhongLan() {
+        long phong = -1;
+        if (getCenter() instanceof ChatNhomView nhom) {
+            phong = Long.parseLong(nhom.id());
+        } else if (getCenter() == vungChat && doiPhuong == null) {
+            phong = 0;
+        }
+        dieuKhien.chonPhongLan(phong);
+    }
+
+    void moTroLy(javafx.scene.Node neo, boolean goiY) {
+        String dich = doiPhuong;
+        TroLyAiView.mo(neo, goiY, () -> dieuKhien.hoiAi(goiY ? "goiY" : "tomTat", dich, null), chu -> {
+            if (getCenter() == vungChat && Objects.equals(dich, doiPhuong) &&
+                    trangThaiGui.get() == TrangThaiGui.binhThuong) {
+                noiDung.insertText(noiDung.getCaretPosition(), chu);
+                noiDung.requestFocus();
+            }
+        });
+    }
+
+    private void capNhatTinLan(TinHieuLan tin) {
+        if (getCenter() instanceof ChatNhomView nhom && nhom.id().equals(Long.toString(tin.nhomId()))) {
+            nhom.capNhatTinLan(tin.tinId());
+        } else if (tin.nhomId() == 0 && getCenter() == vungChat && doiPhuong == null) {
+            capNhatPhongChung(tin.tinId());
+        }
+    }
+
+    private void capNhatPhongChung(long maTin) {
+        if (dangDongBoLan || dangTaiLichSu || lichSuModel.maTinMoiNhat() >= maTin) {
+            return;
+        }
+        dangDongBoLan = true;
+        int lan = lanTai;
+        dieuKhien.lichSu(null, null).whenComplete((tra, sai) -> Platform.runLater(() -> {
+            dangDongBoLan = false;
+            if (daDong || sai != null || lan != lanTai || getCenter() != vungChat || doiPhuong != null) {
+                return;
+            }
+            long moc = lichSuModel.maTinMoiNhat();
+            boolean coTinMoi = false;
+            for (JsonElement phanTu : tra.getAsJsonArray("tinNhan")) {
+                JsonObject tin = phanTu.getAsJsonObject();
+                if (Long.parseLong(DuLieu.chu(tin, "id")) > moc) {
+                    lichSuModel.ghiNhanTin(tin);
+                    coTinMoi = true;
+                }
+            }
+            if (coTinMoi) {
+                boolean oCuoi = lichSu.getVvalue() > 0.95 ||
+                        cacTin.getHeight() <= lichSu.getViewportBounds().getHeight();
+                veTin(oCuoi);
+                veCuoi.setVisible(!oCuoi);
+                taiHoiThoai();
+                danhDauDangDoc();
+            }
+        }));
     }
 
     private void danhDauDangDoc() {
@@ -1672,14 +1741,6 @@ public final class HoiThoaiView extends BorderPane {
         danhDauDangDoc();
     }
 
-    private void hienLan() {
-        if (getCenter() instanceof ChatLanView || !hienChat()) {
-            return;
-        }
-        chonTabTrai("lan");
-        setCenter(new ChatLanView(DuLieu.chu(nguoiDung, "tenHienThi")));
-    }
-
     private void hienHoSo() {
         if (manHinhHoSo != null) {
             return;
@@ -1717,9 +1778,6 @@ public final class HoiThoaiView extends BorderPane {
     }
 
     public void dong() {
-        if (getCenter() instanceof ChatLanView lan) {
-            lan.close();
-        }
         ghiAm.huy();
         dieuKhienGoiThoai.dong();
         dieuKhienAnh.dong();

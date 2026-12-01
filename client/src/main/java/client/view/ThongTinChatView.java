@@ -227,6 +227,11 @@ final class ThongTinChatView {
             }));
         }
 
+        Button tomTat = DoHoaView.nut("Tóm tắt hội thoại", "nutHoSoPhu");
+        tomTat.setOnAction(e -> hoiThoai.moTroLy(tomTat, false));
+        VBox mucAi = new VBox(tomTat);
+        mucAi.getStyleClass().add("cuoiBangThongTin");
+        noiDung.getChildren().add(mucAi);
         themMuc(noiDung, trang, dieuKhien, dich, dieuKhienAnh, tai, denTin, "anh", "Ảnh", 8);
         themMuc(noiDung, trang, dieuKhien, dich, dieuKhienAnh, tai, denTin, "tepRieng", "Tệp", 3);
         themMuc(noiDung, trang, dieuKhien, dich, dieuKhienAnh, tai, denTin, "lienKet", "Liên kết", 3);

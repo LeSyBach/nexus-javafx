@@ -98,6 +98,12 @@ public final class TruyenTepTCP implements AutoCloseable {
 
     public CompletableFuture<JsonObject> gui(Path tep, String nguoiNhan, String noiDung, String maGui,
                                              String traLoi, boolean tinThoai, DoubleConsumer tienTrinh) {
+        return gui(tep, nguoiNhan, noiDung, maGui, traLoi, tinThoai, null, tienTrinh);
+    }
+
+    public CompletableFuture<JsonObject> gui(Path tep, String nguoiNhan, String noiDung, String maGui,
+                                             String traLoi, boolean tinThoai, String nhom,
+                                             DoubleConsumer tienTrinh) {
         return thucHien(() -> {
             boolean daBatDau = false;
             try {
@@ -121,6 +127,7 @@ public final class TruyenTepTCP implements AutoCloseable {
                 JsonObject khai = DuLieu.tao("nguoiNhanId", nguoiNhan, "tenTep", ten,
                         "kichThuoc", Long.toString(kichThuoc), "sha256", sha, "noiDung", noiDung,
                         "maGui", maGui, "traLoiId", traLoi);
+                if (nhom != null) khai.addProperty("nhomId", nhom);
                 if (tinThoai) {
                     khai.addProperty("tinThoai", true);
                 }
@@ -166,14 +173,22 @@ public final class TruyenTepTCP implements AutoCloseable {
     }
 
     public CompletableFuture<Path> tai(String tinId, Path dich, DoubleConsumer tienTrinh) {
-        return thucHien(() -> taiVao(tinId, dich, tienTrinh));
+        return tai(tinId, null, dich, tienTrinh);
+    }
+
+    public CompletableFuture<Path> tai(String tinId, String nhom, Path dich, DoubleConsumer tienTrinh) {
+        return thucHien(() -> taiVao(tinId, nhom, dich, tienTrinh));
     }
 
     public CompletableFuture<Path> taiTam(String tinId) {
+        return taiTam(tinId, null);
+    }
+
+    public CompletableFuture<Path> taiTam(String tinId, String nhom) {
         return thucHien(() -> {
             Path dich = Files.createTempFile("nexus-nghe-thoai-", ".wav");
             try {
-                return taiVao(tinId, dich, x -> { });
+                return taiVao(tinId, nhom, dich, x -> { });
             } catch (Exception loi) {
                 Files.deleteIfExists(dich);
                 throw loi;
@@ -181,11 +196,12 @@ public final class TruyenTepTCP implements AutoCloseable {
         });
     }
 
-    private Path taiVao(String tinId, Path dich, DoubleConsumer tienTrinh) throws IOException, NoSuchAlgorithmException {
+    private Path taiVao(String tinId, String nhom, Path dich, DoubleConsumer tienTrinh)
+            throws IOException, NoSuchAlgorithmException {
         Path tam = null;
         try {
             kiemTraHuy();
-            JsonObject thongTin = guiLenh("tepThongTin", DuLieu.tao("tinNhanId", tinId));
+            JsonObject thongTin = guiLenh("tepThongTin", DuLieu.tao("tinNhanId", tinId, "nhomId", nhom));
             long kichThuoc = Long.parseLong(DuLieu.chu(thongTin, "kichThuoc"));
             if (kichThuoc < 0 || kichThuoc > gioiHan) {
                 throw new IOException("Dung lượng tệp không hợp lệ.");
@@ -203,7 +219,7 @@ public final class TruyenTepTCP implements AutoCloseable {
                 while (viTri < kichThuoc) {
                     kiemTraHuy();
                     JsonObject tra = guiLenh("tepDocKhoi",
-                            DuLieu.tao("tinNhanId", tinId, "viTri", Long.toString(viTri)));
+                            DuLieu.tao("tinNhanId", tinId, "viTri", Long.toString(viTri), "nhomId", nhom));
                     if (!DuLieu.chu(tra, "viTri").equals(Long.toString(viTri))) {
                         throw new IOException("Khối tải về sai thứ tự.");
                     }

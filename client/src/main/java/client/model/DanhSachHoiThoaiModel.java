@@ -95,6 +95,10 @@ public final class DanhSachHoiThoaiModel {
         cacNhom.put("nhom:" + DuLieu.chu(nhom, "id"), nhom);
     }
 
+    public void xoaNhom(String id) {
+        cacNhom.remove("nhom:" + id);
+    }
+
     public List<JsonObject> loc(String timKiem, boolean xemLuuTru, String doiPhuong) {
         String chuoi = timKiem.strip().toLowerCase(Locale.ROOT);
         List<JsonObject> nguoiHienThi = new ArrayList<>(cacNguoi);

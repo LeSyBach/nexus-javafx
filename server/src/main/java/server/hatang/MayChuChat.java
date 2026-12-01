@@ -23,7 +23,11 @@ public final class MayChuChat implements AutoCloseable {
     }
 
     public MayChuChat(CSDLDao kho, String host, int port, Path thuMucTep) throws IOException {
-        dieuKhien = new MayChuController(kho, thuMucTep);
+        this(kho, host, port, thuMucTep, null);
+    }
+
+    public MayChuChat(CSDLDao kho, String host, int port, Path thuMucTep, Path tepCauHinh) throws IOException {
+        dieuKhien = new MayChuController(kho, thuMucTep, tepCauHinh);
 
         this.serverSocket = new ServerSocket();
         serverSocket.setReuseAddress(true);
@@ -89,6 +93,11 @@ public final class MayChuChat implements AutoCloseable {
         @Override
         protected String diaChi() {
             return clientSocket.getInetAddress().getHostAddress();
+        }
+
+        @Override
+        protected TinHieuLan.DauTcp dauTcp() {
+            return new TinHieuLan.DauTcp(clientSocket.getLocalAddress(), clientSocket.getInetAddress());
         }
 
         @Override
@@ -168,11 +177,23 @@ public final class MayChuChat implements AutoCloseable {
     }
 
     public static void main(String[] cacThamSo) throws Exception {
-        CauHinh cauHinh =
-                CauHinh.doc(Path.of(cacThamSo.length == 0 ? "cau-hinh/may-chu.properties" : cacThamSo[0]));
+        Path tepCauHinh = Path.of(cacThamSo.length == 0 ? "cau-hinh/may-chu.properties" : cacThamSo[0]);
+        if (cacThamSo.length > 1 && cacThamSo[1].equals("--kiem-tra-ai")) {
+            try {
+                System.setOut(new PrintStream(System.out, true, java.nio.charset.StandardCharsets.UTF_8));
+                System.setErr(new PrintStream(System.err, true, java.nio.charset.StandardCharsets.UTF_8));
+                KiemTraOpenRouter.chay(tepCauHinh);
+            } catch (IOException loi) {
+                System.err.println(loi.getMessage());
+                System.exit(1);
+            }
+            return;
+        }
+        CauHinh cauHinh = CauHinh.doc(tepCauHinh);
         CSDLDao kho = new CSDLDao(cauHinh);
         kho.kiemTra();
-        try (MayChuChat mayChu = new MayChuChat(kho, cauHinh.diaChi(), cauHinh.cong())) {
+        try (MayChuChat mayChu = new MayChuChat(kho, cauHinh.diaChi(), cauHinh.cong(),
+                Path.of("du-lieu", "tep"), tepCauHinh)) {
             Runtime.getRuntime().addShutdownHook(new Thread(() -> {
                 try {
                     mayChu.close();

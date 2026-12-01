@@ -40,6 +40,10 @@ public final class KenhTCP implements AutoCloseable {
         return port;
     }
 
+    public TinHieuLan.DauTcp dauTcp() {
+        return new TinHieuLan.DauTcp(socket.getLocalAddress(), socket.getInetAddress());
+    }
+
     public void khiPhienBiHuy(Consumer<String> xuLy) {
         khiPhienBiHuy = xuLy;
     }
@@ -120,7 +124,7 @@ public final class KenhTCP implements AutoCloseable {
                     cu.completeExceptionally(new IOException(
                             "Chưa nhận được xác nhận. Có thể gửi lại cùng bản nháp để tránh lưu trùng."));
                 }
-            }, 10, TimeUnit.SECONDS);
+            }, loai.equals("troLyAi") ? 32 : 10, TimeUnit.SECONDS);
             ketQua.whenComplete((duLieuMoi, loi) -> hetHan.cancel(false));
 
             luongGui.execute(() -> {

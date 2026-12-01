@@ -15,6 +15,7 @@ import java.util.concurrent.CompletableFuture;
  */
 public final class AnhTinNhanController {
     private final KenhTCP kenh;
+    private final String nhom;
     private final AnhTinNhanModel boNho = new AnhTinNhanModel();
     private final Executor luongGiaoDien;
     private final Map<String, CompletableFuture<byte[]>> dangCho = new HashMap<>();
@@ -23,8 +24,13 @@ public final class AnhTinNhanController {
     private boolean daDong;
 
     public AnhTinNhanController(KenhTCP kenh, Executor luongGiaoDien) {
+        this(kenh, luongGiaoDien, null);
+    }
+
+    public AnhTinNhanController(KenhTCP kenh, Executor luongGiaoDien, String nhom) {
         this.kenh = kenh;
         this.luongGiaoDien = luongGiaoDien;
+        this.nhom = nhom;
     }
 
     // Gọi trên luồng JavaFX; việc nhận dữ liệu vẫn chạy trên luồng TCP.
@@ -54,7 +60,7 @@ public final class AnhTinNhanController {
                 continue;
             }
             soDangTai++;
-            kenh.yeuCau("tepAnhThu", DuLieu.tao("tinNhanId", id))
+            kenh.yeuCau("tepAnhThu", DuLieu.tao("tinNhanId", id, "nhomId", nhom))
                     .whenCompleteAsync((tra, loi) -> {
                         soDangTai--;
                         // Thu hồi hoặc đóng tài khoản đã hủy lượt tải: không đưa ảnh trở lại bộ nhớ.

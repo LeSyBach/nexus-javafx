@@ -3,10 +3,26 @@
 ## Chạy trên máy này
 
 1. Cài JDK 17 và Maven. Nếu dùng Maven đi kèm IntelliJ, script sẽ tìm ở các vị trí trong `cong-cu.ps1`.
-2. Trên máy chủ, bật MariaDB và nhập tất cả tệp SQL trong `co-so-du-lieu` theo thứ tự từ `001_khoi_tao.sql` đến `017_tin_nhan_thoai.sql`. Sao chép `cau-hinh/may-chu.vi-du.properties` thành `cau-hinh/may-chu.properties` và điền tài khoản CSDL.
+2. Trên máy chủ, bật MariaDB và nhập tất cả tệp SQL trong `co-so-du-lieu` theo thứ tự từ `001_khoi_tao.sql` đến `018_tep_nhom.sql`. Sao chép `cau-hinh/may-chu.vi-du.properties` thành `cau-hinh/may-chu.properties` và điền tài khoản CSDL.
 3. Tại thư mục dự án, chạy `bien-dich.cmd` nếu đã chuẩn bị CSDL kiểm thử. Trên máy chỉ chạy client, biên dịch bằng `.\bien-dich.ps1 -BoQuaKiemTra`.
 4. Trên máy chủ chạy `chay-may-chu.cmd`. Trên máy khách chạy `chay-ung-dung.cmd`. Có thể mở nhiều client để thử nhiều tài khoản.
 5. Client trên cùng máy với server dùng `127.0.0.1`, cổng TCP `4040`. Để máy khác trong LAN kết nối, đặt `may_chu.dia_chi` thành địa chỉ LAN của server hoặc `0.0.0.0`, cho phép cổng TCP `4040` qua tường lửa mạng riêng, rồi nhập IP LAN của server ở client. Cấu hình ví dụ mặc định nghe trên localhost.
+
+## Thử kết nối OpenRouter
+
+Trong `cau-hinh/may-chu.properties`, tìm mục **OpenRouter**. Ba dòng sau nằm cùng chỗ.
+
+```properties
+ai.base_url=https://openrouter.ai/api/v1
+ai.model=baidu/ernie-5.5-flash-preview:free
+ai.api_key=
+```
+
+Điền khóa OpenRouter ở dòng cuối. Lệnh thử đọc cả ba dòng từ tệp này rồi gửi yêu cầu đến `/chat/completions`.
+
+Sau khi biên dịch, chạy `.\chay-may-chu.ps1 -KiemTraAi` ở thư mục dự án. Lệnh gửi một đoạn hội thoại giả lập và in thử gợi ý trả lời và tóm tắt. Tệp local chứa khóa được Git bỏ qua.
+
+Trong JavaFX, bấm **Gợi ý** ở ô nhập để xem các câu trả lời nháp hoặc chọn **Tóm tắt** trong phần thông tin hội thoại. Chỉ khi bạn bấm tạo kết quả, máy chủ mới gửi các tin nhắn chữ gần đây mà tài khoản được phép đọc tới OpenRouter. Chọn một gợi ý sẽ đặt câu vào ô nhập để bạn sửa và gửi.
 
 ## Luồng chính
 
@@ -47,14 +63,16 @@ Chạy `bien-dich.cmd` để biên dịch và kiểm thử đóng khung TCP, tà
 
 Bản hiện tại dành cho mạng tin cậy. Chat qua TCP thuần. Gọi thoại và video 1–1 dùng UDP trực tiếp trong LAN. Cuộc gọi qua hai mạng Internet khác nhau chưa được hỗ trợ.
 
-## Thử Broadcast và Multicast qua UDP
+## Broadcast và Multicast trong luồng chat
 
-1. Mở 5–6 client đã đăng nhập trên các máy cùng mạng LAN. Chọn **Kênh LAN** ở thanh bên và chọn card mạng có địa chỉ IPv4 của LAN. Nếu dùng Wi-Fi, chọn card Wi-Fi đang kết nối.
-2. Chọn **Broadcast** rồi bấm **Bắt đầu** ở các máy tham gia. Gửi một tin từ máy A. Các client đang nghe cổng UDP `4041` trong mạng đó nhận gói gửi tới địa chỉ broadcast của subnet.
-3. Bấm **Dừng** trên một số client, chọn **Multicast** rồi bấm **Tham gia**. Gửi tin từ một client đang ở Multicast. Chỉ các client tham gia nhóm `239.255.40.40:4042` nhận được. Bấm **Rời nhóm** trên một máy và gửi lại để kiểm tra.
-4. Khi hai máy không nhận được gói, kiểm tra chúng cùng subnet, tường lửa mạng riêng cho phép Java nhận UDP `4041` và `4042`, và điểm truy cập Wi-Fi cho phép các máy liên lạc với nhau.
+Người dùng mở **Phòng chat chung** hoặc **Chat nhóm** như bình thường. Khi kết nối server bằng địa chỉ IPv4 trên cùng subnet, client tự chọn giao diện mạng từ kết nối TCP. Người dùng không cần chọn card mạng hoặc giao thức.
 
-`ChatLanView.java` gọi `ChatLanController.java` để mở kênh, gửi tin và nhận cập nhật giao diện. `UdpLan.java` gửi Broadcast bằng `DatagramSocket`. Chế độ Multicast dùng `MulticastSocket.joinGroup` và `leaveGroup` trên card đã chọn, với TTL bằng 1. Tin trong Kênh LAN chỉ tồn tại ở client trong lúc mở kênh. Gói không mã hóa và tên gửi do client khai báo. Tin nhắn có lịch sử vẫn đi qua TCP, máy chủ và MariaDB.
+- **Phòng chat chung.** Sau khi lưu tin, máy chủ phát một tín hiệu UDP Broadcast tới địa chỉ broadcast của subnet, cổng `4041`.
+- **Chat nhóm.** Máy chủ phát tín hiệu UDP Multicast tới địa chỉ nhóm trên cổng `4042`, TTL 1. Client tự tham gia khi mở nhóm đang xem và rời khi chuyển đi. Server lọc quyền thành viên khi đọc lịch sử.
+
+Gói UDP chứa mã phòng và mã tin mới. Nếu sau một khoảng chờ ngắn client chưa nhận được tin, nó tải lịch sử qua TCP. Nội dung và luồng nhận tin chính vẫn nằm trên TCP. Client dùng localhost hoặc mạng chặn UDP vẫn đọc và gửi tin bình thường qua TCP.
+
+Để quan sát bằng Wireshark, cho cả hai client dùng IP LAN của server rồi gửi thử tin trong phòng chung và chat nhóm. Lọc `udp.port == 4041 || udp.port == 4042`. `PhatTinLan.java` phát gói và `NgheTinLan.java` theo dõi hội thoại đang mở.
 
 ## Thử gọi thoại 1–1
 
@@ -209,7 +227,9 @@ Mở chat riêng, bấm tên người kia rồi kéo xuống cuối bảng thôn
 
 ### Chat nhóm
 
-Áp dụng `013_nhom_chat.sql` trước khi khởi động bản máy chủ có chat nhóm. Trong Tin nhắn, chọn Tạo nhóm, nhập tên và chọn từ 1 đến 29 bạn bè. Nhóm xuất hiện trong danh sách hội thoại của các thành viên. Bản đầu hỗ trợ tin chữ qua TCP, lịch sử phân trang và nhận tin trực tiếp. Chỉ thành viên mới xem hoặc gửi được tin trong nhóm.
+Áp dụng `018_tep_nhom.sql` trước khi chạy bản server có tệp nhóm. Trong nhóm, dùng biểu tượng ảnh, đính kèm hoặc micro ở ô nhập. Mục **Thành viên** mở danh sách người trong nhóm. Chủ nhóm có thể thêm bạn bè hoặc xóa thành viên khác. Thành viên có thể rời nhóm. Khi chủ nhóm rời và nhóm còn thành viên, máy chủ chuyển quyền quản lý cho thành viên có mã nhỏ nhất.
+
+Áp dụng `013_nhom_chat.sql` trước khi khởi động bản máy chủ có chat nhóm. Trong Tin nhắn, chọn Tạo nhóm, nhập tên và chọn từ 1 đến 29 bạn bè. Nhóm xuất hiện trong danh sách hội thoại của các thành viên. Chat nhóm dùng TCP, có lịch sử phân trang và hỗ trợ tin chữ, ảnh, tệp và tin nhắn thoại. Chỉ thành viên mới xem hoặc gửi được tin trong nhóm.
 
 Hộp Tạo nhóm có thể chọn ảnh và lọc bạn bè. Khi chuyển máy, áp dụng thêm migration `014_anh_nhom.sql`. Mục Bạn bè nhận email hoặc số điện thoại. Người lạ chỉ tìm bằng số được khi chủ tài khoản đặt quyền xem số điện thoại là Mọi người.
 

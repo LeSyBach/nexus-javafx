@@ -1,15 +1,18 @@
 package client.controller;
 
 import client.hatang.KenhTCP;
+import client.hatang.NgheTinLan;
 import client.hatang.TruyenTepTCP;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import giaothuc.DuLieu;
+import giaothuc.TinHieuLan;
 
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
 import java.io.IOException;
 import java.nio.file.Files;
 
@@ -25,6 +28,7 @@ public final class HoiThoaiController {
     private final KenhTCP kenh;
     private final TruyenTepTCP truyenTep;
     private final Executor luongGiaoDien;
+    private NgheTinLan ngheLan;
     private boolean dangTaiDanhSach;
     private boolean canTaiLaiDanhSach;
     private boolean daDong;
@@ -40,12 +44,29 @@ public final class HoiThoaiController {
     }
 
     public enum LoaiSuKien {
-        danhSachNguoi, nhomCapNhat, tinMoi, tinCapNhat, tinBiXoa, ghimCapNhat, doiPhuongDaDoc,
+        danhSachNguoi, nhomCapNhat, nhomBiRoi, tinMoi, tinCapNhat, tinBiXoa, ghimCapNhat, doiPhuongDaDoc,
         danhSachThayDoi, hoiThoaiBiXoa, banBeCapNhat, hoSoCapNhat, trangThaiChanDoi,
         cuocGoiDen, cuocGoiBatDau, cuocGoiKetThuc
     }
 
     public record SuKien(LoaiSuKien loai, JsonObject duLieu) {
+    }
+
+    public void ngheTinLan(Consumer<TinHieuLan> nhan) {
+        if (ngheLan == null && !daDong) {
+            Executor sauKhiChoTcp = CompletableFuture.delayedExecutor(350, TimeUnit.MILLISECONDS, luongGiaoDien);
+            ngheLan = new NgheTinLan(kenh.dauTcp(), tin -> sauKhiChoTcp.execute(() -> {
+                if (!daDong) {
+                    nhan.accept(tin);
+                }
+            }));
+        }
+    }
+
+    public void chonPhongLan(long nhomId) {
+        if (ngheLan != null) {
+            ngheLan.chonPhong(nhomId);
+        }
     }
 
     public void khiCoSuKien(Consumer<SuKien> nhan) {
@@ -66,6 +87,7 @@ public final class HoiThoaiController {
         return switch (loai) {
             case "danhSachNguoiDung" -> LoaiSuKien.danhSachNguoi;
             case "nhomDoi", "tinNhanNhomMoi" -> LoaiSuKien.nhomCapNhat;
+            case "nhomBiRoi" -> LoaiSuKien.nhomBiRoi;
             case "tinNhanMoi" -> LoaiSuKien.tinMoi;
             case "tinNhanDoi" -> LoaiSuKien.tinCapNhat;
             case "tinBiXoa" -> LoaiSuKien.tinBiXoa;
@@ -230,6 +252,30 @@ public final class HoiThoaiController {
         return truyenTep.taiTam(id);
     }
 
+    public CompletableFuture<JsonObject> guiTepNhom(Path tep, String nhom, String chu, boolean thoai,
+                                                     DoubleConsumer tienTrinh) {
+        String khoa = "tepNhom:" + nhom;
+        String dau = tep.toAbsolutePath() + ":" + tep.toFile().length() + ":" + tep.toFile().lastModified()
+                + ":" + thoai + ":" + chu;
+        return truyenTep.gui(tep, null, chu, maGui(khoa, dau), null, thoai, nhom, tienTrinh)
+                .thenApplyAsync(tin -> {
+                    cacLanGui.remove(khoa);
+                    return tin;
+                }, luongGiaoDien);
+    }
+
+    public CompletableFuture<Path> taiTepNhom(String tin, String nhom, Path dich, DoubleConsumer tienTrinh) {
+        return truyenTep.tai(tin, nhom, dich, tienTrinh);
+    }
+
+    public CompletableFuture<Path> taiThoaiNhom(String tin, String nhom) {
+        return truyenTep.taiTam(tin, nhom);
+    }
+
+    public CompletableFuture<JsonObject> hoiAi(String thaoTac, String doiPhuong, String nhom) {
+        return kenh.yeuCau("troLyAi", DuLieu.tao("thaoTac", thaoTac, "nguoiNhanId", doiPhuong, "nhomId", nhom));
+    }
+
     public boolean dangTruyen() {
         return truyenTep.dangTruyen();
     }
@@ -240,6 +286,9 @@ public final class HoiThoaiController {
 
     public void dong() {
         daDong = true;
+        if (ngheLan != null) {
+            ngheLan.close();
+        }
         truyenTep.close();
         kenh.khiCoSuKien(tin -> {
         });

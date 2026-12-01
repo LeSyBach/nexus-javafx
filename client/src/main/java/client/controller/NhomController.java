@@ -60,6 +60,14 @@ public final class NhomController {
         return kenh.yeuCau("lichSuNhom", DuLieu.tao("nhomId", id, "truocId", truoc));
     }
 
+    public CompletableFuture<JsonObject> thanhVien(String id) {
+        return kenh.yeuCau("thanhVienNhom", DuLieu.tao("nhomId", id));
+    }
+
+    public CompletableFuture<JsonObject> doiThanhVien(String id, String thaoTac, String nguoi) {
+        return kenh.yeuCau("doiThanhVienNhom", DuLieu.tao("nhomId", id, "thaoTac", thaoTac, "nguoiDungId", nguoi));
+    }
+
     public CompletableFuture<JsonObject> gui(String id, String chu) {
         if (!chu.equals(tinDangThuLai)) {
             tinDangThuLai = chu;

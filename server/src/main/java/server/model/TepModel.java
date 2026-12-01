@@ -4,6 +4,7 @@ import com.google.gson.*;
 import giaothuc.DuLieu;
 import server.dao.CSDLDao;
 import server.dao.TepDao;
+import server.dao.NhomChatDao;
 
 import java.io.*;
 import java.nio.file.*;
@@ -26,15 +27,17 @@ public final class TepModel {
     private static final int SO_KHUNG_THOAI = 16_000 * 60;
     private static final long GIOI_HAN_TIN_THOAI = 2_000_000;
     private final TepDao tepDao;
+    private final NhomChatDao nhomDao;
     private final Path thuMuc;
     public TepModel(CSDLDao csdl, Path thuMuc) throws IOException {
         this.tepDao = new TepDao(csdl);
+        this.nhomDao = new NhomChatDao(csdl);
         this.thuMuc = thuMuc.toAbsolutePath().normalize();
         Files.createDirectories(this.thuMuc);
     }
 
     public record ThongTin(long nguoiGui, Long nguoiNhan, String maGui, String ten, long kichThuoc,
-                           String sha, String noiDung, Long traLoi, boolean tinThoai) {
+                           String sha, String noiDung, Long traLoi, boolean tinThoai, Long nhom) {
     }
 
     public Path taoTam() throws IOException {
@@ -46,6 +49,11 @@ public final class TepModel {
                 DuLieu.chu(duLieu, "sha256"), noiDung = DuLieu.chu(duLieu, "noiDung").strip();
         long kichThuoc = so(duLieu, "kichThuoc");
         Long dich = DuLieu.id(duLieu, "nguoiNhanId", true);
+        Long nhom = DuLieu.id(duLieu, "nhomId", true);
+        Long traLoi = DuLieu.id(duLieu, "traLoiId", true);
+        if (nhom != null && (dich != null || traLoi != null)) {
+            throw new IllegalArgumentException();
+        }
         var coTinThoai = duLieu.get("tinThoai");
         if (coTinThoai != null && (!coTinThoai.isJsonPrimitive() || !coTinThoai.getAsJsonPrimitive().isBoolean())) {
             throw new IllegalArgumentException();
@@ -67,7 +75,9 @@ public final class TepModel {
                 noiDung.length() > 4000) {
             throw new IllegalArgumentException();
         }
-        if (dich != null) {
+        if (nhom != null) {
+            nhomDao.kiemTraThanhVien(nguoiGui, nhom);
+        } else if (dich != null) {
             if (dich == nguoiGui) {
                 throw new LoiNghiepVuModel("nguoiNhanSai", "Chọn người khác để gửi tệp.");
             }
@@ -75,7 +85,7 @@ public final class TepModel {
         }
         String macDinh = tinThoai ? "Tin nhắn thoại" : "Tệp: " + ten;
         return new ThongTin(nguoiGui, dich, ma, ten, kichThuoc, sha,
-                noiDung.isEmpty() ? macDinh : noiDung, DuLieu.id(duLieu, "traLoiId", true), tinThoai);
+                noiDung.isEmpty() ? macDinh : noiDung, traLoi, tinThoai, nhom);
     }
 
     public static long so(JsonObject duLieu, String ten) {
@@ -87,7 +97,7 @@ public final class TepModel {
     }
 
     public JsonObject timDaGui(ThongTin thongTin) throws SQLException {
-        return tepDao.timDaGui(thongTin);
+        return thongTin.nhom() == null ? tepDao.timDaGui(thongTin) : nhomDao.timTepDaGui(thongTin);
     }
 
     public KetQuaLuuModel hoanTat(ThongTin thongTin, Path tam) throws SQLException, IOException {
@@ -96,6 +106,9 @@ public final class TepModel {
         }
         byte[] anhThu = thongTin.tinThoai() ? null : taoAnhThu(tam);
         String maLuu = UUID.randomUUID().toString();
+        if (thongTin.nhom() != null) {
+            return nhomDao.hoanTatTep(thongTin, tam, duongDan(maLuu), maLuu, anhThu);
+        }
         return tepDao.hoanTat(thongTin, tam, duongDan(maLuu), maLuu, anhThu);
     }
 
@@ -153,8 +166,9 @@ public final class TepModel {
     private record TepDuocPhep(Path tep, long kichThuoc, String sha, String ten, String loai, byte[] anhThu) {
     }
 
-    private TepDuocPhep choPhep(long nguoiDung, long tinId, boolean layAnh) throws SQLException, IOException {
-        var duLieu = tepDao.docTepDuocPhep(nguoiDung, tinId, layAnh);
+    private TepDuocPhep choPhep(long nguoiDung, long tinId, Long nhom, boolean layAnh) throws SQLException, IOException {
+        var duLieu = nhom == null ? tepDao.docTepDuocPhep(nguoiDung, tinId, layAnh)
+                : nhomDao.docTep(nguoiDung, nhom, tinId, layAnh);
         Path tep = duongDan(duLieu.ma());
         if (!Files.isRegularFile(tep) || Files.size(tep) != duLieu.kichThuoc()) {
             throw new LoiNghiepVuModel("tepKhongCon", "Tệp trên máy chủ không còn đầy đủ.");
@@ -164,7 +178,7 @@ public final class TepModel {
 
     public KetQuaLuuModel chuyenTiep(long nguoi, long tinId, JsonObject duLieu,
                                             String noiDung) throws SQLException, IOException {
-        var tep = choPhep(nguoi, tinId, false);
+        var tep = choPhep(nguoi, tinId, null, false);
         JsonObject khai = duLieu.deepCopy();
         khai.addProperty("tenTep", tep.ten());
         khai.addProperty("kichThuoc", Long.toString(tep.kichThuoc()));
@@ -186,14 +200,14 @@ public final class TepModel {
         }
     }
 
-    public JsonObject thongTinTai(long nguoiDung, long tinId) throws SQLException, IOException {
-        var tep = choPhep(nguoiDung, tinId, false);
+    public JsonObject thongTinTai(long nguoiDung, long tinId, Long nhom) throws SQLException, IOException {
+        var tep = choPhep(nguoiDung, tinId, nhom, false);
         return DuLieu.tao("tenTep", tep.ten(), "kichThuoc", Long.toString(tep.kichThuoc()), "sha256",
                 tep.sha());
     }
 
-    public JsonObject docKhoi(long nguoiDung, long tinId, long viTri) throws SQLException, IOException {
-        var tep = choPhep(nguoiDung, tinId, false);
+    public JsonObject docKhoi(long nguoiDung, long tinId, long viTri, Long nhom) throws SQLException, IOException {
+        var tep = choPhep(nguoiDung, tinId, nhom, false);
         if (viTri < 0 || viTri > tep.kichThuoc()) {
             throw new LoiNghiepVuModel("viTriSai", "Vị trí khối không hợp lệ.");
         }
@@ -206,8 +220,8 @@ public final class TepModel {
                 Base64.getEncoder().encodeToString(khoi));
     }
 
-    public JsonObject anhThu(long nguoiDung, long tinId) throws SQLException, IOException {
-        var tep = choPhep(nguoiDung, tinId, true);
+    public JsonObject anhThu(long nguoiDung, long tinId, Long nhom) throws SQLException, IOException {
+        var tep = choPhep(nguoiDung, tinId, nhom, true);
         if (tep.anhThu() == null) {
             throw new LoiNghiepVuModel("khongCoAnhThu", "Tệp này không có ảnh xem trước.");
         }

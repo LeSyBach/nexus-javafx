@@ -4,6 +4,8 @@ import server.model.CuocGoiModel;
 import server.model.KetQuaLuuModel;
 import server.hatang.BaoMat;
 import server.hatang.BoNhanTep;
+import server.hatang.PhatTinLan;
+import server.hatang.TroLyOpenRouter;
 import server.dao.BanBeDao;
 import server.dao.CSDLDao;
 import server.dao.NguoiDungDao;
@@ -29,6 +31,10 @@ import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Điều phối yêu cầu và sự kiện, độc lập với cách đọc/ghi socket.
@@ -44,11 +50,20 @@ public final class MayChuController {
     private final TepModel khoTep;
     private final TuongTacTinNhanDao khoTuongTac;
     private final GoiThoaiController goiThoai;
+    private final PhatTinLan phatTinLan = new PhatTinLan();
+    private final TroLyOpenRouter troLy;
+    private final ThreadPoolExecutor luongAi = new ThreadPoolExecutor(0, 2, 30, TimeUnit.SECONDS,
+            new SynchronousQueue<>(), viec -> {
+        Thread luong = new Thread(viec, "nexus-tro-ly-ai");
+        luong.setDaemon(true);
+        return luong;
+    });
     private final Set<UUID> cuocGoiChoLuu = new HashSet<>();
     private final Set<Phien> cacClient = ConcurrentHashMap.newKeySet();
     private final Map<String, long[]> luotDangNhapTheoIP = new HashMap<>();
 
-    public MayChuController(CSDLDao csdl, Path thuMucTep) throws IOException {
+    public MayChuController(CSDLDao csdl, Path thuMucTep, Path tepCauHinh) throws IOException {
+        troLy = tepCauHinh == null ? null : new TroLyOpenRouter(tepCauHinh);
         nguoiDungDao = new NguoiDungDao(csdl);
         tinNhanDao = new TinNhanDao(csdl);
         thongTinChatDao = new ThongTinChatDao(csdl);
@@ -70,6 +85,8 @@ public final class MayChuController {
     }
 
     public void dongTatCa() {
+        luongAi.shutdownNow();
+        phatTinLan.close();
         for (Phien phien : cacClient) {
             phien.close();
         }
@@ -91,11 +108,18 @@ public final class MayChuController {
      */
     private void phatTin(JsonObject tin, Long nguoiNhan, long nguoiGui) {
         ThongDiep suKien = ThongDiep.suKien("tinNhanMoi", DuLieu.tao("tinNhan", tin));
+        Set<TinHieuLan.DauTcp> diaChiLan = nguoiNhan == null ? new HashSet<>() : Set.of();
         for (Phien client : cacClient) {
             NguoiDungModel nguoi = client.nguoiDung;
             if (nguoi != null && (nguoiNhan == null || nguoi.id() == nguoiGui || nguoi.id() == nguoiNhan)) {
                 client.gui(suKien);
+                if (nguoiNhan == null) {
+                    diaChiLan.add(client.dauTcp());
+                }
             }
+        }
+        if (nguoiNhan == null) {
+            phatTinLan.phat(new TinHieuLan(0, Long.parseLong(DuLieu.chu(tin, "id"))), diaChiLan);
         }
     }
 
@@ -164,11 +188,19 @@ public final class MayChuController {
     private void phatSuKienNhom(long id, String loai, JsonObject duLieu) throws SQLException {
         Set<Long> thanhVien = khoNhom.thanhVien(id);
         ThongDiep suKien = ThongDiep.suKien(loai, duLieu);
+        JsonObject tin = duLieu.getAsJsonObject("tinNhan");
+        Set<TinHieuLan.DauTcp> diaChiLan = tin == null ? Set.of() : new HashSet<>();
         for (Phien client : cacClient) {
             NguoiDungModel nguoi = client.nguoiDung;
             if (nguoi != null && thanhVien.contains(nguoi.id())) {
                 client.gui(suKien);
+                if (tin != null) {
+                    diaChiLan.add(client.dauTcp());
+                }
             }
+        }
+        if (tin != null) {
+            phatTinLan.phat(new TinHieuLan(id, Long.parseLong(DuLieu.chu(tin, "id"))), diaChiLan);
         }
     }
 
@@ -256,10 +288,13 @@ public final class MayChuController {
         private volatile NguoiDungModel nguoiDung;
         private volatile String bamPhien;
         private final BoNhanTep boNhanTep = new BoNhanTep(khoTep);
+        private final AtomicBoolean dangHoiAi = new AtomicBoolean();
 
         protected abstract void gui(ThongDiep thongDiep);
 
         protected abstract String diaChi();
+
+        protected abstract TinHieuLan.DauTcp dauTcp();
 
         protected abstract void datHanDoc(int miliGiay) throws IOException;
 
@@ -506,6 +541,33 @@ public final class MayChuController {
                         thanhCong(yeuCau, khoNhom.lichSu(nguoiDung.id(), DuLieu.id(duLieu, "nhomId", false),
                                 DuLieu.id(duLieu, "truocId", true)));
                     }
+                    case "troLyAi" -> hoiTroLy(yeuCau, duLieu);
+                    case "thanhVienNhom" -> {
+                        canDangNhap();
+                        thanhCong(yeuCau, DuLieu.tao("thanhVien", khoNhom.danhSachThanhVien(
+                                nguoiDung.id(), DuLieu.id(duLieu, "nhomId", false))));
+                    }
+                    case "doiThanhVienNhom" -> {
+                        canDangNhap();
+                        long nguoi = nguoiDung.id();
+                        long nhom = DuLieu.id(duLieu, "nhomId", false);
+                        String thaoTac = DuLieu.chu(duLieu, "thaoTac");
+                        long dich = thaoTac.equals("roi") ? nguoi : DuLieu.id(duLieu, "nguoiDungId", false);
+                        synchronized (khoNhom) {
+                            khoNhom.thayDoiThanhVien(nguoi, nhom, thaoTac, dich);
+                            if (thaoTac.equals("roi") || thaoTac.equals("xoa")) {
+                                for (Phien client : cacClient) {
+                                    NguoiDungModel taiKhoan = client.nguoiDung;
+                                    if (taiKhoan != null && taiKhoan.id() == dich) {
+                                        client.gui(ThongDiep.suKien("nhomBiRoi",
+                                                DuLieu.tao("nhomId", Long.toString(nhom))));
+                                    }
+                                }
+                            }
+                            phatSuKienNhom(nhom, "nhomDoi", DuLieu.tao("nhom", khoNhom.tomTat(nhom)));
+                            thanhCong(yeuCau, new JsonObject());
+                        }
+                    }
                     case "guiTinNhom" -> {
                         canDangNhap();
                         long id = DuLieu.id(duLieu, "nhomId", false);
@@ -571,7 +633,7 @@ public final class MayChuController {
                         canDangNhap();
                         synchronized (khoTuongTac) {
                             JsonObject tra = boNhanTep.batDau(nguoiDung.id(), duLieu);
-                            if (tra.has("tinNhan")) {
+                            if (tra.has("tinNhan") && !tra.getAsJsonObject("tinNhan").has("nhomId")) {
                                 khoTuongTac.boSung(List.of(tra.getAsJsonObject("tinNhan")), nguoiDung.id());
                             }
                             thanhCong(yeuCau, tra);
@@ -584,14 +646,23 @@ public final class MayChuController {
                     case "tepKetThuc" -> {
                         canDangNhap();
                         synchronized (khoTuongTac) {
-                            KetQuaLuuModel ketQua = boNhanTep.ketThuc(nguoiDung.id());
-                            JsonObject tin = ketQua.tinNhan();
-                            khoTuongTac.boSung(List.of(tin), nguoiDung.id());
-                            Long dich = DuLieu.id(tin, "nguoiNhanId", true);
-                            if (ketQua.taoMoi()) {
-                                phatTin(tin, dich, nguoiDung.id());
+                            synchronized (khoNhom) {
+                                KetQuaLuuModel ketQua = boNhanTep.ketThuc(nguoiDung.id());
+                                JsonObject tin = ketQua.tinNhan();
+                                Long nhom = DuLieu.id(tin, "nhomId", true);
+                                if (nhom != null) {
+                                    if (ketQua.taoMoi()) {
+                                        phatSuKienNhom(nhom, "tinNhanNhomMoi",
+                                                DuLieu.tao("nhom", khoNhom.tomTat(nhom), "tinNhan", tin));
+                                    }
+                                } else {
+                                    khoTuongTac.boSung(List.of(tin), nguoiDung.id());
+                                    if (ketQua.taoMoi()) {
+                                        phatTin(tin, DuLieu.id(tin, "nguoiNhanId", true), nguoiDung.id());
+                                    }
+                                }
+                                thanhCong(yeuCau, DuLieu.tao("tinNhan", tin));
                             }
-                            thanhCong(yeuCau, DuLieu.tao("tinNhan", tin));
                         }
                     }
                     case "tepHuy" -> {
@@ -602,18 +673,20 @@ public final class MayChuController {
                     case "tepThongTin" -> {
                         canDangNhap();
                         thanhCong(yeuCau,
-                                khoTep.thongTinTai(nguoiDung.id(), DuLieu.id(duLieu, "tinNhanId", false)));
+                                khoTep.thongTinTai(nguoiDung.id(), DuLieu.id(duLieu, "tinNhanId", false),
+                                        DuLieu.id(duLieu, "nhomId", true)));
                     }
                     case "tepDocKhoi" -> {
                         canDangNhap();
                         thanhCong(yeuCau,
                                 khoTep.docKhoi(nguoiDung.id(), DuLieu.id(duLieu, "tinNhanId", false),
-                                        TepModel.so(duLieu, "viTri")));
+                                        TepModel.so(duLieu, "viTri"), DuLieu.id(duLieu, "nhomId", true)));
                     }
                     case "tepAnhThu" -> {
                         canDangNhap();
                         thanhCong(yeuCau,
-                                khoTep.anhThu(nguoiDung.id(), DuLieu.id(duLieu, "tinNhanId", false)));
+                                khoTep.anhThu(nguoiDung.id(), DuLieu.id(duLieu, "tinNhanId", false),
+                                        DuLieu.id(duLieu, "nhomId", true)));
                     }
                     case "guiTin" -> {
                         canDangNhap();
@@ -845,6 +918,58 @@ public final class MayChuController {
                 throw new LoiNghiepVuModel("phienKhongHopLe",
                         "Phiên đăng nhập đã bị thu hồi. Hãy đăng nhập lại.");
             }
+        }
+
+        private void hoiTroLy(ThongDiep yeuCau, JsonObject duLieu) throws SQLException {
+            canDangNhap();
+            String thaoTac = DuLieu.chu(duLieu, "thaoTac");
+            Long dich = DuLieu.id(duLieu, "nguoiNhanId", true);
+            Long nhom = DuLieu.id(duLieu, "nhomId", true);
+            if ((!thaoTac.equals("goiY") && !thaoTac.equals("tomTat")) || (nhom != null && dich != null)) {
+                throw new IllegalArgumentException();
+            }
+            NguoiDungModel nguoi = nguoiDung;
+            String maPhien = bamPhien;
+            if (nhom != null) {
+                khoNhom.kiemTraThanhVien(nguoi.id(), nhom);
+            }
+            if (troLy == null) {
+                throw new LoiNghiepVuModel("aiChuaSanSang", "Máy chủ chưa cấu hình trợ lý AI.");
+            }
+            if (!dangHoiAi.compareAndSet(false, true)) {
+                throw new LoiNghiepVuModel("aiDangBan", "Yêu cầu AI trước vẫn đang xử lý.");
+            }
+            try {
+                luongAi.execute(() -> {
+                    try {
+                        if (!cungPhienAi(nguoi, maPhien)) return;
+                        JsonArray lichSu = nhom == null ? tinNhanDao.lichSu(nguoi.id(), dich, null)
+                                : khoNhom.lichSu(nguoi.id(), nhom, null).getAsJsonArray("tinNhan");
+                        JsonArray ketQua = troLy.xuLy(thaoTac, lichSu, Long.toString(nguoi.id()));
+                        if (nhom != null) khoNhom.kiemTraThanhVien(nguoi.id(), nhom);
+                        if (cungPhienAi(nguoi, maPhien)) {
+                            thanhCong(yeuCau, DuLieu.tao("ketQua", ketQua));
+                        }
+                    } catch (LoiNghiepVuModel loi) {
+                        if (nguoiDung == nguoi) thatBai(yeuCau, "aiKhongCoQuyen", loi.getMessage());
+                    } catch (IOException loi) {
+                        if (nguoiDung == nguoi) thatBai(yeuCau, "aiLoi", loi.getMessage());
+                    } catch (SQLException | RuntimeException loi) {
+                        if (nguoiDung == nguoi) thatBai(yeuCau, "aiLoi", "Chưa đọc được nội dung hội thoại.");
+                    } catch (InterruptedException loi) {
+                        Thread.currentThread().interrupt();
+                    } finally {
+                        dangHoiAi.set(false);
+                    }
+                });
+            } catch (RejectedExecutionException loi) {
+                dangHoiAi.set(false);
+                throw new LoiNghiepVuModel("aiDangBan", "Trợ lý đang bận. Thử lại sau.");
+            }
+        }
+
+        private boolean cungPhienAi(NguoiDungModel nguoi, String ma) throws SQLException {
+            return nguoiDung == nguoi && Objects.equals(bamPhien, ma) && khoPhien.conHieuLuc(ma, nguoi.id());
         }
 
         private void thanhCong(ThongDiep yeuCau, JsonObject duLieu) {
